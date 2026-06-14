@@ -3,9 +3,16 @@ import ReactECharts from 'echarts-for-react'
 import type { EChartsOption } from 'echarts'
 import { cn } from '@/lib/utils'
 
+export interface BarDataItem {
+  value: number
+  itemStyle?: {
+    color?: string
+  }
+}
+
 export interface BarSeries {
   name: string
-  data: number[]
+  data: (number | BarDataItem)[]
   color?: string
 }
 

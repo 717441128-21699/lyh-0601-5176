@@ -39,10 +39,56 @@ const statusConfig: Record<WorkOrderStatus, { label: string; className: string; 
   closed: { label: '已关闭', className: 'bg-gray-100 text-gray-600', icon: CheckCircle },
 };
 
-function generateBatchNumber(): string {
-  const year = 2026;
-  const month = String(Math.floor(Math.random() * 12) + 1).padStart(2, '0');
-  const day = String(Math.floor(Math.random() * 28) + 1).padStart(2, '0');
+const DRUG_KEYWORDS = ['西林', '头孢', '沙星', '地平', '洛尔', '他汀', '泮托', '青霉素', '布洛芬', '对乙酰'];
+
+interface ParsedFileInfo {
+  batchNumber: string | null;
+  drugCandidate: string | null;
+}
+
+function parseFileName(fileName: string): ParsedFileInfo {
+  const nameWithoutExt = fileName.replace(/\.[^.]+$/, '');
+
+  let batchNumber: string | null = null;
+  let drugCandidate: string | null = null;
+
+  const bPattern = /B\d{6,8}/i;
+  const bMatch = nameWithoutExt.match(bPattern);
+  if (bMatch) {
+    batchNumber = bMatch[0].toUpperCase();
+  }
+
+  if (!batchNumber) {
+    const datePattern = /20\d{6}/;
+    const dateMatch = nameWithoutExt.match(datePattern);
+    if (dateMatch) {
+      batchNumber = dateMatch[0];
+    }
+  }
+
+  for (const keyword of DRUG_KEYWORDS) {
+    const regex = new RegExp(`[\\u4e00-\\u9fa5]*${keyword}[\\u4e00-\\u9fa5]*`, 'g');
+    const matches = nameWithoutExt.match(regex);
+    if (matches && matches.length > 0) {
+      drugCandidate = matches[0];
+      break;
+    }
+  }
+
+  return { batchNumber, drugCandidate };
+}
+
+function findDrugByCandidate(drugs: Drug[], candidate: string | null): Drug | null {
+  if (!candidate) return null;
+  const found = drugs.find((d) => d.genericName.includes(candidate));
+  return found || null;
+}
+
+function generateFallbackBatchNumber(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
   return `${year}${month}${day}`;
 }
 
@@ -86,27 +132,53 @@ export default function Traceability() {
   };
 
   const simulateParseAndUpload = (files: File[]) => {
-    const count = Math.floor(Math.random() * 3) + 1;
     const now = new Date();
-    for (let i = 0; i < count; i++) {
-      const drug: Drug = drugs[Math.floor(Math.random() * drugs.length)];
+    const parsedResults: { drug: Drug; batchNumber: string; fileName: string }[] = [];
+
+    for (const file of files) {
+      const parsed = parseFileName(file.name);
+      let drug: Drug | null = findDrugByCandidate(drugs, parsed.drugCandidate);
+      let batchNumber = parsed.batchNumber;
+
+      if (!drug) {
+        drug = drugs[0];
+      }
+      if (!batchNumber) {
+        batchNumber = generateFallbackBatchNumber();
+      }
+
       const produceDate = formatDate(new Date(now.getTime() - Math.random() * 120 * 24 * 60 * 60 * 1000));
       const expireDate = addDays(produceDate, 365 * 2 + Math.floor(Math.random() * 365));
       const inspectionResult = Math.random() < 0.95 ? 'qualified' : 'unqualified';
+
       uploadBatchInspection({
         drugId: drug.id,
         drugName: drug.genericName,
-        batchNumber: generateBatchNumber(),
+        batchNumber,
         produceDate,
         expireDate,
         inspectionResult,
-        reportFile: files[i % files.length]?.name || '检验报告.xlsx',
+        reportFile: file.name,
         reportDate: formatDate(now),
         manufacturer: drug.manufacturer,
       });
+
+      parsedResults.push({ drug, batchNumber, fileName: file.name });
     }
+
     autoGenerateTraceWorkOrders();
-    showToast(`成功导入${count}条检验报告，系统正在检测批次关联...`);
+
+    if (parsedResults.length === 1) {
+      const r = parsedResults[0];
+      const parsed = parseFileName(r.fileName);
+      if (parsed.batchNumber && parsed.drugCandidate) {
+        showToast(`成功识别：${r.drug.genericName}(批号${r.batchNumber})`);
+      } else {
+        showToast(`成功导入${parsedResults.length}条检验报告，系统正在检测批次关联...`);
+      }
+    } else {
+      showToast(`成功导入${parsedResults.length}条检验报告，系统正在检测批次关联...`);
+    }
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -274,6 +346,7 @@ export default function Traceability() {
                 onToggle={toggleOrderExpand}
                 userLevel={dataScope?.level}
                 onReply={openReplyModal}
+                adverseReactions={adverseReactions}
               />
             )}
 
@@ -540,9 +613,10 @@ interface WorkOrderTabProps {
   onToggle: (id: string) => void;
   userLevel?: string;
   onReply: (id: string) => void;
+  adverseReactions: AdverseReaction[];
 }
 
-function WorkOrderTab({ orders, expandedId, onToggle, userLevel, onReply }: WorkOrderTabProps) {
+function WorkOrderTab({ orders, expandedId, onToggle, userLevel, onReply, adverseReactions }: WorkOrderTabProps) {
   return (
     <div className="space-y-4">
       {orders.map((order) => {
@@ -823,6 +897,76 @@ function WorkOrderTab({ orders, expandedId, onToggle, userLevel, onReply }: Work
                     </div>
                   </div>
                 </div>
+
+                <div className="mt-6 bg-white rounded-lg p-4">
+                  <h4 className="text-sm font-semibold text-neutral-dark mb-4 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-primary-600" />
+                    关联不良反应报告
+                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-primary-100 text-primary-600">
+                      共 {adverseReactions.filter((r) => r.batchNumber === order.batchNumber).length} 条
+                    </span>
+                  </h4>
+                  {adverseReactions.filter((r) => r.batchNumber === order.batchNumber).length > 0 ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full">
+                        <thead>
+                          <tr className="border-b border-gray-200">
+                            <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">日期</th>
+                            <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">药品名</th>
+                            <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">患者</th>
+                            <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">反应类型</th>
+                            <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">严重程度</th>
+                            <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">地区</th>
+                            <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">医院</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {adverseReactions
+                            .filter((r) => r.batchNumber === order.batchNumber)
+                            .map((r) => (
+                              <tr key={r.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                                <td className="py-2.5 px-3 text-xs text-gray-600">{r.occurDate}</td>
+                                <td className="py-2.5 px-3 text-xs font-medium text-neutral-dark">{r.drugName}</td>
+                                <td className="py-2.5 px-3 text-xs text-gray-600">
+                                  {r.patientGender === 'male' ? '男' : '女'}，{r.patientAge}岁
+                                </td>
+                                <td className="py-2.5 px-3 text-xs text-gray-600">{r.reactionType}</td>
+                                <td className="py-2.5 px-3">
+                                  <span
+                                    className={cn(
+                                      'inline-flex px-2 py-0.5 rounded-full text-xs font-medium',
+                                      r.severity === 'fatal'
+                                        ? 'bg-red-100 text-accent-red'
+                                        : r.severity === 'severe'
+                                        ? 'bg-orange-100 text-accent-orange'
+                                        : r.severity === 'moderate'
+                                        ? 'bg-yellow-100 text-yellow-700'
+                                        : 'bg-green-100 text-accent-green'
+                                    )}
+                                  >
+                                    {r.severity === 'fatal'
+                                      ? '致死'
+                                      : r.severity === 'severe'
+                                      ? '严重'
+                                      : r.severity === 'moderate'
+                                      ? '中度'
+                                      : '轻微'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-xs text-gray-600">{r.regionName}</td>
+                                <td className="py-2.5 px-3 text-xs text-gray-600">{r.hospitalName}</td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="py-8 text-center">
+                      <AlertCircle className="w-10 h-10 mx-auto mb-2 text-gray-300" />
+                      <p className="text-gray-400 text-sm">暂无关联不良反应报告</p>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1015,65 +1159,56 @@ function AnalysisTab({
             </div>
             <div className="p-5">
               {relatedReactions.length > 0 ? (
-                <div className="space-y-3">
-                  {relatedReactions.map((r) => (
-                    <div
-                      key={r.id}
-                      className="p-4 bg-gray-50 rounded-lg border border-gray-100 hover:bg-gray-100 transition-colors"
-                    >
-                      <div className="flex items-start justify-between mb-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={cn(
-                              'px-2 py-0.5 rounded-full text-xs font-medium',
-                              r.severity === 'fatal'
-                                ? 'bg-red-100 text-accent-red'
-                                : r.severity === 'severe'
-                                ? 'bg-orange-100 text-accent-orange'
-                                : r.severity === 'moderate'
-                                ? 'bg-yellow-100 text-yellow-700'
-                                : 'bg-green-100 text-accent-green'
-                            )}
-                          >
-                            {r.severity === 'fatal'
-                              ? '致死'
-                              : r.severity === 'severe'
-                              ? '严重'
-                              : r.severity === 'moderate'
-                              ? '中度'
-                              : '轻微'}
-                          </span>
-                          <span className="text-sm font-medium text-neutral-dark">
-                            {r.reactionType}
-                          </span>
-                        </div>
-                        <span className="text-xs text-gray-400">{r.occurDate}</span>
-                      </div>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs text-gray-500">
-                        <div>
-                          <span className="text-gray-400">患者：</span>
-                          <span className="text-neutral-dark">
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b border-gray-200">
+                        <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">日期</th>
+                        <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">药品名</th>
+                        <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">患者</th>
+                        <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">反应类型</th>
+                        <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">严重程度</th>
+                        <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">地区</th>
+                        <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">医院</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {relatedReactions.map((r) => (
+                        <tr key={r.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                          <td className="py-3 px-4 text-sm text-gray-600">{r.occurDate}</td>
+                          <td className="py-3 px-4 text-sm font-medium text-neutral-dark">{r.drugName}</td>
+                          <td className="py-3 px-4 text-sm text-gray-600">
                             {r.patientGender === 'male' ? '男' : '女'}，{r.patientAge}岁
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-gray-400">报告医院：</span>
-                          <span className="text-neutral-dark">{r.hospitalName}</span>
-                        </div>
-                        <div>
-                          <span className="text-gray-400">地区：</span>
-                          <span className="text-neutral-dark">{r.regionName}</span>
-                        </div>
-                        <div>
-                          <span className="text-gray-400">报告日期：</span>
-                          <span className="text-neutral-dark">{r.reportDate}</span>
-                        </div>
-                      </div>
-                      <p className="mt-2 text-xs text-gray-600 line-clamp-2">
-                        {r.description}
-                      </p>
-                    </div>
-                  ))}
+                          </td>
+                          <td className="py-3 px-4 text-sm text-gray-600">{r.reactionType}</td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={cn(
+                                'inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium',
+                                r.severity === 'fatal'
+                                  ? 'bg-red-100 text-accent-red'
+                                  : r.severity === 'severe'
+                                  ? 'bg-orange-100 text-accent-orange'
+                                  : r.severity === 'moderate'
+                                  ? 'bg-yellow-100 text-yellow-700'
+                                  : 'bg-green-100 text-accent-green'
+                              )}
+                            >
+                              {r.severity === 'fatal'
+                                ? '致死'
+                                : r.severity === 'severe'
+                                ? '严重'
+                                : r.severity === 'moderate'
+                                ? '中度'
+                                : '轻微'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-sm text-gray-600">{r.regionName}</td>
+                          <td className="py-3 px-4 text-sm text-gray-600">{r.hospitalName}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               ) : (
                 <div className="py-12 text-center">

@@ -32,9 +32,9 @@ const levelConfig: Record<AlertLevel, { label: string; color: string; bgColor: s
 const statusConfig: Record<AlertStatus, { label: string; className: string; icon: typeof AlertCircle }> = {
   pending: { label: '待处理', className: 'bg-yellow-100 text-yellow-700', icon: Clock },
   processing: { label: '处理中', className: 'bg-blue-100 text-accent-blue', icon: AlertCircle },
-  confirmed: { label: '已确认', className: 'bg-purple-100 text-purple-700', icon: CheckCircle },
-  resolved: { label: '已解除', className: 'bg-green-100 text-accent-green', icon: CheckCheck },
-  dismissed: { label: '已驳回', className: 'bg-gray-100 text-gray-600', icon: XCircle },
+  confirmed: { label: '已确认', className: 'bg-green-100 text-accent-green', icon: CheckCircle },
+  resolved: { label: '已解除', className: 'bg-gray-100 text-gray-600', icon: CheckCheck },
+  dismissed: { label: '已驳回', className: 'bg-red-100 text-accent-red', icon: XCircle },
 };
 
 const tabs = [
@@ -81,6 +81,7 @@ export default function AlertCenter() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog>({ open: false, type: null, alertId: null });
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   const handlerName = user?.realName || '系统管理员';
 
@@ -89,7 +90,7 @@ export default function AlertCenter() {
     setTimeout(() => setToast(null), 4000);
   }, []);
 
-  const allAlerts = useMemo(() => computeFilteredAlerts(), [computeFilteredAlerts]);
+  const allAlerts = useMemo(() => computeFilteredAlerts(), [computeFilteredAlerts, refreshTrigger]);
 
   const filteredAlerts = useMemo(() => {
     return allAlerts.filter((alert) => {
@@ -128,8 +129,9 @@ export default function AlertCenter() {
   const handleConfirmAlert = async (alertId: string) => {
     setActionLoadingId(alertId);
     try {
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 500));
       confirmAlert(alertId, handlerName, '经核查情况属实');
+      setRefreshTrigger((t) => t + 1);
       showToast('success', '预警已确认');
     } catch {
       showToast('error', '操作失败，请稍后重试');
@@ -141,8 +143,9 @@ export default function AlertCenter() {
   const handleDismissAlert = async (alertId: string) => {
     setActionLoadingId(alertId);
     try {
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 500));
       dismissAlert(alertId, handlerName, '经核查排除异常');
+      setRefreshTrigger((t) => t + 1);
       showToast('success', '预警已解除');
     } catch {
       showToast('error', '操作失败，请稍后重试');
@@ -159,6 +162,7 @@ export default function AlertCenter() {
     try {
       await new Promise((r) => setTimeout(r, 500));
       const result = createRecallFromAlert(alertId, handlerName);
+      setRefreshTrigger((t) => t + 1);
       if (result) {
         showToast('success', '召回申请已创建，请前往审批中心查看');
       } else {

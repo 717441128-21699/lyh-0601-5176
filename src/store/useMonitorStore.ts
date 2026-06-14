@@ -582,15 +582,24 @@ export const useMonitorStore = create<MonitorState>()(
         const state = get();
         const scope = state.dataScope;
         let result = [...state.alerts];
-        if (scope && scope.level !== 'national') {
+        if (scope) {
           if (scope.level === 'provincial') {
             result = result.filter((a) =>
               a.regionCode.startsWith(scope.regionCode.substring(0, 2))
             );
           } else if (scope.level === 'municipal') {
             result = result.filter((a) => a.regionCode === scope.regionCode);
-          } else if (scope.level === 'hospital' || scope.level === 'enterprise') {
-            result = result.filter(() => true);
+          } else if (scope.level === 'hospital' && scope.hospitalId) {
+            const hospitalReactions = state.adverseReactions.filter(
+              (r) => r.hospitalId === scope.hospitalId
+            );
+            const hospitalDrugIds = Array.from(new Set(hospitalReactions.map((r) => r.drugId)));
+            result = result.filter((a) => hospitalDrugIds.includes(a.drugId));
+          } else if (scope.level === 'enterprise' && scope.enterpriseName) {
+            const enterpriseDrugIds = state.drugs
+              .filter((d) => d.manufacturer === scope.enterpriseName)
+              .map((d) => d.id);
+            result = result.filter((a) => enterpriseDrugIds.includes(a.drugId));
           }
         }
         return result.sort((a, b) => {
@@ -603,8 +612,31 @@ export const useMonitorStore = create<MonitorState>()(
         const state = get();
         const scope = state.dataScope;
         let result = [...state.recalls];
-        if (scope && (scope.level === 'hospital' || scope.level === 'enterprise')) {
-          result = result.slice(0, 2);
+        if (scope) {
+          if (scope.level === 'provincial') {
+            const provinceReactions = state.adverseReactions.filter((r) =>
+              r.regionCode.startsWith(scope.regionCode.substring(0, 2))
+            );
+            const provinceDrugIds = Array.from(new Set(provinceReactions.map((r) => r.drugId)));
+            result = result.filter((r) => provinceDrugIds.includes(r.drugId));
+          } else if (scope.level === 'municipal') {
+            const cityReactions = state.adverseReactions.filter(
+              (r) => r.regionCode === scope.regionCode
+            );
+            const cityDrugIds = Array.from(new Set(cityReactions.map((r) => r.drugId)));
+            result = result.filter((r) => cityDrugIds.includes(r.drugId));
+          } else if (scope.level === 'hospital' && scope.hospitalId) {
+            const hospitalReactions = state.adverseReactions.filter(
+              (r) => r.hospitalId === scope.hospitalId
+            );
+            const hospitalDrugIds = Array.from(new Set(hospitalReactions.map((r) => r.drugId)));
+            result = result.filter((r) => hospitalDrugIds.includes(r.drugId));
+          } else if (scope.level === 'enterprise' && scope.enterpriseName) {
+            const enterpriseDrugIds = state.drugs
+              .filter((d) => d.manufacturer === scope.enterpriseName)
+              .map((d) => d.id);
+            result = result.filter((r) => enterpriseDrugIds.includes(r.drugId));
+          }
         }
         return result;
       },
@@ -613,13 +645,39 @@ export const useMonitorStore = create<MonitorState>()(
         const state = get();
         const scope = state.dataScope;
         let result = [...state.traceWorkOrders];
-        if (scope && scope.level === 'enterprise' && scope.enterpriseName) {
-          const enterpriseDrugs = state.drugs.filter(
-            (d) => d.manufacturer === scope.enterpriseName
-          ).map((d) => d.genericName);
-          result = result.filter((o) =>
-            enterpriseDrugs.some((name) => o.drugName.includes(name))
-          );
+        if (scope) {
+          if (scope.level === 'provincial') {
+            result = result.filter((o) => {
+              const provincePrefix = scope.regionCode.substring(0, 2);
+              const relatedReactions = state.adverseReactions.filter(
+                (r) => r.batchNumber === o.batchNumber
+              );
+              return relatedReactions.some((r) =>
+                r.regionCode.startsWith(provincePrefix)
+              );
+            });
+          } else if (scope.level === 'municipal') {
+            result = result.filter((o) => {
+              const relatedReactions = state.adverseReactions.filter(
+                (r) => r.batchNumber === o.batchNumber
+              );
+              return relatedReactions.some((r) => r.regionCode === scope.regionCode);
+            });
+          } else if (scope.level === 'hospital' && scope.hospitalId) {
+            result = result.filter((o) => {
+              const relatedReactions = state.adverseReactions.filter(
+                (r) => r.batchNumber === o.batchNumber
+              );
+              return relatedReactions.some((r) => r.hospitalId === scope.hospitalId);
+            });
+          } else if (scope.level === 'enterprise' && scope.enterpriseName) {
+            const enterpriseDrugNames = state.drugs
+              .filter((d) => d.manufacturer === scope.enterpriseName)
+              .map((d) => d.genericName);
+            result = result.filter((o) =>
+              enterpriseDrugNames.some((name) => o.drugName.includes(name) || name.includes(o.drugName))
+            );
+          }
         }
         return result;
       },
@@ -627,10 +685,53 @@ export const useMonitorStore = create<MonitorState>()(
       computeFilteredDrugs: () => {
         const state = get();
         const scope = state.dataScope;
+        const filters = state.dashboardFilters;
+        const reactions = state.computeFilteredReactions();
+
+        let drugIdsFromReactions = new Set<string>();
+        if (reactions.length > 0 && (filters.provinceCode || filters.drugGenericName || filters.startDate || filters.endDate)) {
+          drugIdsFromReactions = new Set(reactions.map((r) => r.drugId));
+        }
+
         let result = [...state.drugs];
         if (scope && scope.level === 'enterprise' && scope.enterpriseName) {
           result = result.filter((d) => d.manufacturer === scope.enterpriseName);
         }
+        if (drugIdsFromReactions.size > 0) {
+          result = result.filter((d) => drugIdsFromReactions.has(d.id));
+        }
+        if (filters.drugGenericName) {
+          result = result.filter((d) =>
+            d.genericName.includes(filters.drugGenericName!) ||
+            d.tradeName.includes(filters.drugGenericName!)
+          );
+        }
+
+        const reactionCountMap = new Map<string, number>();
+        const severeCountMap = new Map<string, number>();
+        const relevantReactions = reactions.length > 0 ? reactions : state.adverseReactions;
+        for (const r of relevantReactions) {
+          reactionCountMap.set(r.drugId, (reactionCountMap.get(r.drugId) || 0) + 1);
+          if (r.severity === 'severe' || r.severity === 'fatal') {
+            severeCountMap.set(r.drugId, (severeCountMap.get(r.drugId) || 0) + 1);
+          }
+        }
+
+        result = result.map((d) => {
+          const reportCount = reactionCountMap.get(d.id) || 0;
+          const severeCount = severeCountMap.get(d.id) || 0;
+          const severeRate = reportCount > 0 ? (severeCount / reportCount) * 100 : 0;
+          const baseRisk = reportCount * 1.2 + severeRate * 5 + d.riskScore * 0.1;
+          const riskScore = Math.min(100, Math.round(baseRisk));
+          return {
+            ...d,
+            reportCount,
+            severeRate: Number(severeRate.toFixed(2)),
+            riskScore,
+          };
+        });
+
+        result.sort((a, b) => b.riskScore - a.riskScore);
         return result;
       },
 

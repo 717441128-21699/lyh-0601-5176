@@ -32,26 +32,26 @@ export default function WeeklyReportPage() {
   const computeDashboardStats = useMonitorStore((s) => s.computeDashboardStats);
   const computeFilteredRecalls = useMonitorStore((s) => s.computeFilteredRecalls);
   const computeFilteredDrugs = useMonitorStore((s) => s.computeFilteredDrugs);
+  const computeFilteredAlerts = useMonitorStore((s) => s.computeFilteredAlerts);
+  const computeFilteredReactions = useMonitorStore((s) => s.computeFilteredReactions);
 
   const isProvincial = dataScope?.level === 'provincial';
-  const provinceName = dataScope?.regionName || '';
+  const isMunicipal = dataScope?.level === 'municipal';
+  const isHospital = dataScope?.level === 'hospital';
+  const scopeName = dataScope?.regionName || dataScope?.hospitalName || '';
 
   const visibleReports = useMemo(() => {
-    if (!isProvincial) return weeklyReports;
-    return weeklyReports.map((r) => ({
-      ...r,
-      orgId: dataScope?.regionCode || r.orgId,
-      orgName: provinceName || r.orgName,
-      id: `${r.id}-provincial`,
-      summary: {
-        ...r.summary,
-        totalReports: Math.floor(r.summary.totalReports * 0.15),
-        severeCount: Math.floor(r.summary.severeCount * 0.12),
-        newAlerts: Math.floor(r.summary.newAlerts * 0.2),
-        ongoingRecalls: Math.max(1, Math.floor(r.summary.ongoingRecalls * 0.3)),
-      },
-    }));
-  }, [isProvincial, provinceName, dataScope]);
+    let reports = weeklyReports;
+    if (isProvincial || isMunicipal || isHospital) {
+      reports = reports.map((r) => ({
+        ...r,
+        orgId: dataScope?.regionCode || dataScope?.hospitalId || r.orgId,
+        orgName: scopeName || r.orgName,
+        id: `${r.id}-${dataScope?.level}`,
+      }));
+    }
+    return reports;
+  }, [isProvincial, isMunicipal, isHospital, scopeName, dataScope]);
 
   const [selectedId, setSelectedId] = useState(visibleReports[0]?.id || '');
 
@@ -62,6 +62,8 @@ export default function WeeklyReportPage() {
   const liveStats = useMemo(() => computeDashboardStats(), [computeDashboardStats]);
   const liveRecalls = useMemo(() => computeFilteredRecalls(), [computeFilteredRecalls]);
   const liveDrugs = useMemo(() => computeFilteredDrugs(), [computeFilteredDrugs]);
+  const liveAlerts = useMemo(() => computeFilteredAlerts(), [computeFilteredAlerts]);
+  const liveReactions = useMemo(() => computeFilteredReactions(), [computeFilteredReactions]);
 
   const pieData = useMemo(() => {
     if (!selectedReport) return [];
@@ -71,9 +73,12 @@ export default function WeeklyReportPage() {
     }));
   }, [selectedReport]);
 
+  const topRiskDrugs = useMemo(() => {
+    return [...liveDrugs].sort((a, b) => b.riskScore - a.riskScore).slice(0, 5);
+  }, [liveDrugs]);
+
   const barChartData = useMemo(() => {
-    const sourceDrugs = liveDrugs.length > 0 ? liveDrugs : selectedReport?.topRiskDrugs || [];
-    const drugs = [...sourceDrugs].sort((a, b) => a.riskScore - b.riskScore).slice(-5);
+    const drugs = topRiskDrugs;
     return {
       xAxisData: drugs.map((d) => d.genericName),
       series: [
@@ -84,7 +89,28 @@ export default function WeeklyReportPage() {
         },
       ],
     };
-  }, [liveDrugs, selectedReport]);
+  }, [topRiskDrugs]);
+
+  const activeRecalls = useMemo(() => {
+    return liveRecalls.filter((r) =>
+      ['approved', 'executing', 'completed'].includes(r.status)
+    );
+  }, [liveRecalls]);
+
+  const reportMetrics = useMemo(() => {
+    const totalReports = liveReactions.length > 0 ? liveReactions.length : liveStats.todayReports * 7;
+    const severeRate = liveStats.severeRate;
+    const highRiskDrugsCount = liveStats.highRiskDrugs;
+    const ongoingRecalls = liveRecalls.filter(
+      (r) => r.status === 'pending_approval' || r.status === 'approved' || r.status === 'executing'
+    ).length;
+    return {
+      totalReports,
+      severeRate,
+      highRiskDrugs: highRiskDrugsCount,
+      ongoingRecalls,
+    };
+  }, [liveReactions.length, liveStats, liveRecalls]);
 
   if (!selectedReport) {
     return (
@@ -128,9 +154,9 @@ export default function WeeklyReportPage() {
                       <span className="font-medium text-neutral-dark text-sm">
                         {report.week}
                       </span>
-                      {isProvincial && (
+                      {(isProvincial || isMunicipal || isHospital) && (
                         <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 text-accent-blue">
-                          省级
+                          {isProvincial ? '省级' : isMunicipal ? '市级' : '医院'}
                         </span>
                       )}
                     </div>
@@ -172,7 +198,7 @@ export default function WeeklyReportPage() {
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-5">
               <StatCard
                 title="总报告数"
-                value={(selectedReport.summary.totalReports + liveStats.todayReports * 7).toLocaleString()}
+                value={reportMetrics.totalReports.toLocaleString()}
                 icon={<FileText className="w-5 h-5" />}
                 iconBgColor="bg-primary-100"
                 iconColor="text-primary-600"
@@ -192,21 +218,21 @@ export default function WeeklyReportPage() {
               />
               <StatCard
                 title="严重率"
-                value={`${liveStats.severeRate}%`}
+                value={`${reportMetrics.severeRate}%`}
                 icon={<AlertCircle className="w-5 h-5" />}
                 iconBgColor="bg-orange-100"
                 iconColor="text-accent-orange"
               />
               <StatCard
                 title="新增预警数"
-                value={selectedReport.summary.newAlerts}
+                value={liveAlerts.filter((a) => a.status === 'pending' || a.status === 'processing').length}
                 icon={<Bell className="w-5 h-5" />}
                 iconBgColor="bg-yellow-100"
                 iconColor="text-accent-orange"
               />
               <StatCard
                 title="进行中召回"
-                value={liveStats.pendingApprovals}
+                value={reportMetrics.ongoingRecalls}
                 icon={<Clock className="w-5 h-5" />}
                 iconBgColor="bg-blue-100"
                 iconColor="text-accent-blue"
@@ -216,7 +242,7 @@ export default function WeeklyReportPage() {
               />
               <StatCard
                 title="高风险药品"
-                value={liveStats.highRiskDrugs}
+                value={reportMetrics.highRiskDrugs}
                 icon={<CheckCircle className="w-5 h-5" />}
                 iconBgColor="bg-green-100"
                 iconColor="text-accent-green"
@@ -276,9 +302,9 @@ export default function WeeklyReportPage() {
                 </div>
               </div>
               <div className="p-5">
-                {(liveRecalls.length > 0 || selectedReport.recallProgress.length > 0) ? (
+                {(activeRecalls.length > 0 || selectedReport.recallProgress.length > 0) ? (
                   <div className="space-y-4">
-                    {(liveRecalls.length > 0 ? liveRecalls : selectedReport.recallProgress).map((recall) => (
+                    {(activeRecalls.length > 0 ? activeRecalls : selectedReport.recallProgress).map((recall) => (
                       <div
                         key={recall.id}
                         className="p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors"

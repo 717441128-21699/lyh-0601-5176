@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -68,22 +68,53 @@ function getStepStatusIcon(status: ApprovalStep['status']) {
   }
 }
 
-function RecallCard({ recall }: { recall: Recall }) {
+function RecallCard({ recall, onActionComplete }: { recall: Recall; onActionComplete: () => void }) {
   const [expanded, setExpanded] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [executionProgress, setExecutionProgress] = useState(recall.executionProgress);
   const user = useMonitorStore((s) => s.user);
   const approveRecall = useMonitorStore((s) => s.approveRecall);
   const rejectRecall = useMonitorStore((s) => s.rejectRecall);
   const dataScope = useMonitorStore((s) => s.dataScope);
   const currentStep = getCurrentStep(recall.approvalSteps);
 
-  const handleApprove = (e: React.MouseEvent) => {
+  useEffect(() => {
+    setExecutionProgress(recall.executionProgress);
+    if (recall.status === 'approved' || recall.status === 'executing') {
+      const timer = setInterval(() => {
+        setExecutionProgress((prev) => {
+          const next = Math.min(prev + Math.ceil(Math.random() * 3), 100);
+          return next;
+        });
+      }, 1500);
+      return () => clearInterval(timer);
+    }
+  }, [recall.executionProgress, recall.status]);
+
+  const handleApprove = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    approveRecall(recall.id, user?.realName || '审批人', '同意该申请');
+    if (actionLoading) return;
+    setActionLoading(true);
+    try {
+      await new Promise((r) => setTimeout(r, 500));
+      approveRecall(recall.id, user?.realName || '审批人', '同意该申请');
+      onActionComplete();
+    } finally {
+      setTimeout(() => setActionLoading(false), 500);
+    }
   };
 
-  const handleReject = (e: React.MouseEvent) => {
+  const handleReject = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    rejectRecall(recall.id, user?.realName || '审批人', '不符合召回条件，予以驳回');
+    if (actionLoading) return;
+    setActionLoading(true);
+    try {
+      await new Promise((r) => setTimeout(r, 500));
+      rejectRecall(recall.id, user?.realName || '审批人', '不符合召回条件，予以驳回');
+      onActionComplete();
+    } finally {
+      setTimeout(() => setActionLoading(false), 500);
+    }
   };
 
   const canApprove = useMemo(() => {
@@ -250,8 +281,8 @@ function RecallCard({ recall }: { recall: Recall }) {
                   执行进度
                 </h4>
                 <ProgressBar
-                  value={recall.executionProgress}
-                  color={recall.executionProgress === 100 ? 'success' : 'primary'}
+                  value={executionProgress}
+                  color={executionProgress === 100 ? 'success' : 'primary'}
                   labelPosition="inside"
                   height={20}
                 />
@@ -260,18 +291,44 @@ function RecallCard({ recall }: { recall: Recall }) {
               {canApprove && (
                 <div className="flex gap-3 pt-2">
                   <button
-                    className="btn-primary flex-1 flex items-center justify-center gap-1.5"
+                    className="btn-primary flex-1 flex items-center justify-center gap-1.5 disabled:opacity-70"
                     onClick={handleApprove}
+                    disabled={actionLoading}
                   >
-                    <Check className="w-4 h-4" />
-                    同意
+                    {actionLoading ? (
+                      <>
+                        <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                        </svg>
+                        处理中...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4" />
+                        同意
+                      </>
+                    )}
                   </button>
                   <button
-                    className="btn-danger flex-1 flex items-center justify-center gap-1.5"
+                    className="btn-danger flex-1 flex items-center justify-center gap-1.5 disabled:opacity-70"
                     onClick={handleReject}
+                    disabled={actionLoading}
                   >
-                    <X className="w-4 h-4" />
-                    驳回
+                    {actionLoading ? (
+                      <>
+                        <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                        </svg>
+                        处理中...
+                      </>
+                    ) : (
+                      <>
+                        <X className="w-4 h-4" />
+                        驳回
+                      </>
+                    )}
                   </button>
                 </div>
               )}
@@ -285,8 +342,13 @@ function RecallCard({ recall }: { recall: Recall }) {
 
 export default function ApprovalCenter() {
   const [activeTab, setActiveTab] = useState<TabType>('pending');
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
   const computeFilteredRecalls = useMonitorStore((s) => s.computeFilteredRecalls);
-  const recalls = useMemo(() => computeFilteredRecalls(), [computeFilteredRecalls]);
+  const recalls = useMemo(() => computeFilteredRecalls(), [computeFilteredRecalls, refreshTrigger]);
+
+  const handleActionComplete = () => {
+    setRefreshTrigger((t) => t + 1);
+  };
 
   const filteredRecalls = useMemo(() => {
     switch (activeTab) {
@@ -344,7 +406,7 @@ export default function ApprovalCenter() {
         <div className="space-y-4">
           {filteredRecalls.length > 0 ? (
             filteredRecalls.map((recall) => (
-              <RecallCard key={recall.id} recall={recall} />
+              <RecallCard key={recall.id} recall={recall} onActionComplete={handleActionComplete} />
             ))
           ) : (
             <div className="content-card py-16 flex flex-col items-center justify-center">
