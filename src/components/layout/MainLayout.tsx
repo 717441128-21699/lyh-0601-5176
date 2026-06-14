@@ -1,10 +1,10 @@
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
-import { useAppStore } from '@/store/useAppStore';
+import { useMonitorStore } from '@/store/useMonitorStore';
 
 export default function MainLayout() {
-  const sidebarCollapsed = useAppStore((state) => state.sidebarCollapsed);
+  const sidebarCollapsed = useMonitorStore((state) => state.sidebarCollapsed);
 
   return (
     <div className="flex h-screen bg-gray-50 overflow-hidden">

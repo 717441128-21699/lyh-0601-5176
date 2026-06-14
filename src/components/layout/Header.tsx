@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Search,
   Bell,
@@ -9,8 +9,7 @@ import {
   ChevronDown,
   Menu,
 } from 'lucide-react';
-import { useAppStore } from '@/store/useAppStore';
-import { currentUser } from '@/data/mockData';
+import { useMonitorStore } from '@/store/useMonitorStore';
 
 const pageTitleMap: Record<string, string> = {
   '/dashboard': '核心看板',
@@ -19,17 +18,36 @@ const pageTitleMap: Record<string, string> = {
   '/traceability': '批次溯源',
   '/weekly-report': '周度报告',
   '/data-report': '数据上报',
+  '/system': '系统管理',
   '/system/users': '系统管理',
+};
+
+const getPageTitle = (pathname: string): string => {
+  if (pathname.startsWith('/province')) {
+    return '省份详情';
+  }
+  if (pathname.startsWith('/system')) {
+    return '系统管理';
+  }
+  return pageTitleMap[pathname] || '药品监管系统';
 };
 
 export default function Header() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const user = useMonitorStore((state) => state.user);
+  const logout = useMonitorStore((state) => state.logout);
+  const toggleSidebar = useMonitorStore((state) => state.toggleSidebar);
+  const sidebarCollapsed = useMonitorStore((state) => state.sidebarCollapsed);
   const [searchValue, setSearchValue] = useState('');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const toggleSidebar = useAppStore((state) => state.toggleSidebar);
-  const sidebarCollapsed = useAppStore((state) => state.sidebarCollapsed);
 
-  const pageTitle = pageTitleMap[location.pathname] || '药品监管系统';
+  const pageTitle = getPageTitle(location.pathname);
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
 
   return (
     <header className="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-6 shadow-sm">
@@ -70,8 +88,8 @@ export default function Header() {
               <User className="w-4 h-4 text-white" />
             </div>
             <div className="text-left">
-              <p className="text-sm font-medium text-gray-800">{currentUser.realName}</p>
-              <p className="text-xs text-gray-500">{currentUser.role.name}</p>
+              <p className="text-sm font-medium text-gray-800">{user?.realName || '管理员'}</p>
+              <p className="text-xs text-gray-500">{user?.role?.name || '系统管理员'}</p>
             </div>
             <ChevronDown className="w-4 h-4 text-gray-400" />
           </button>
@@ -79,15 +97,18 @@ export default function Header() {
           {userMenuOpen && (
             <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-xl shadow-card-hover border border-gray-100 py-2 z-50 animate-fade-in">
               <div className="px-4 py-3 border-b border-gray-100">
-                <p className="text-sm font-medium text-gray-800">{currentUser.realName}</p>
-                <p className="text-xs text-gray-500 mt-0.5">{currentUser.organization.name}</p>
+                <p className="text-sm font-medium text-gray-800">{user?.realName || '管理员'}</p>
+                <p className="text-xs text-gray-500 mt-0.5">{user?.organization?.name || '国家药监局'}</p>
               </div>
               <div className="py-1">
                 <button className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors duration-200">
                   <Settings className="w-4 h-4" />
                   <span>账户设置</span>
                 </button>
-                <button className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-accent-red hover:bg-red-50 transition-colors duration-200">
+                <button
+                  onClick={handleLogout}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-accent-red hover:bg-red-50 transition-colors duration-200"
+                >
                   <LogOut className="w-4 h-4" />
                   <span>退出登录</span>
                 </button>

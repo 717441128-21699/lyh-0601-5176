@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -9,12 +10,22 @@ import {
   Settings,
   Pill,
 } from 'lucide-react';
-import { useAppStore } from '@/store/useAppStore';
+import { useMonitorStore } from '@/store/useMonitorStore';
+import type { LucideIcon } from 'lucide-react';
 
-const menuItems = [
+type ScopeLevel = 'national' | 'provincial' | 'municipal' | 'hospital' | 'enterprise';
+
+interface MenuItem {
+  path: string;
+  label: string;
+  icon: LucideIcon;
+  hiddenFor?: ScopeLevel[];
+}
+
+const menuItems: MenuItem[] = [
   { path: '/dashboard', label: '核心看板', icon: LayoutDashboard },
   { path: '/alerts', label: '预警中心', icon: AlertTriangle },
-  { path: '/approvals', label: '审批中心', icon: ClipboardCheck },
+  { path: '/approvals', label: '审批中心', icon: ClipboardCheck, hiddenFor: ['enterprise'] },
   { path: '/traceability', label: '批次溯源', icon: PackageSearch },
   { path: '/weekly-report', label: '周度报告', icon: FileBarChart },
   { path: '/data-report', label: '数据上报', icon: Upload },
@@ -22,7 +33,15 @@ const menuItems = [
 ];
 
 export default function Sidebar() {
-  const sidebarCollapsed = useAppStore((state) => state.sidebarCollapsed);
+  const dataScope = useMonitorStore((state) => state.dataScope);
+  const sidebarCollapsed = useMonitorStore((state) => state.sidebarCollapsed);
+
+  const visibleMenuItems = useMemo(() => {
+    return menuItems.filter((item) => {
+      if (!item.hiddenFor || !dataScope) return true;
+      return !item.hiddenFor.includes(dataScope.level);
+    });
+  }, [dataScope]);
 
   return (
     <aside
@@ -43,7 +62,7 @@ export default function Sidebar() {
       </div>
 
       <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
-        {menuItems.map((item) => {
+        {visibleMenuItems.map((item) => {
           const Icon = item.icon;
           return (
             <NavLink

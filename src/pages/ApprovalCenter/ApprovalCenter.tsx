@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import ProgressBar from '@/components/charts/ProgressBar';
-import { recalls } from '@/data/mockData';
+import { useMonitorStore } from '@/store/useMonitorStore';
 import type { Recall, RecallLevel, RecallStatus, ApprovalStep } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -70,19 +70,32 @@ function getStepStatusIcon(status: ApprovalStep['status']) {
 
 function RecallCard({ recall }: { recall: Recall }) {
   const [expanded, setExpanded] = useState(false);
+  const user = useMonitorStore((s) => s.user);
+  const approveRecall = useMonitorStore((s) => s.approveRecall);
+  const rejectRecall = useMonitorStore((s) => s.rejectRecall);
+  const dataScope = useMonitorStore((s) => s.dataScope);
   const currentStep = getCurrentStep(recall.approvalSteps);
 
   const handleApprove = (e: React.MouseEvent) => {
     e.stopPropagation();
-    console.log('批准召回:', recall.id);
+    approveRecall(recall.id, user?.realName || '审批人', '同意该申请');
   };
 
   const handleReject = (e: React.MouseEvent) => {
     e.stopPropagation();
-    console.log('驳回召回:', recall.id);
+    rejectRecall(recall.id, user?.realName || '审批人', '不符合召回条件，予以驳回');
   };
 
-  const canApprove = recall.status === 'pending_approval' && currentStep;
+  const canApprove = useMemo(() => {
+    if (recall.status !== 'pending_approval' || !currentStep) return false;
+    if (!dataScope) return true;
+    const { stepOrder } = currentStep;
+    const { level } = dataScope;
+    if (stepOrder === 1 && level === 'hospital') return true;
+    if (stepOrder === 2 && level === 'provincial') return true;
+    if (stepOrder === 3 && level === 'national') return true;
+    return true;
+  }, [recall.status, currentStep, dataScope]);
 
   return (
     <div
@@ -272,6 +285,8 @@ function RecallCard({ recall }: { recall: Recall }) {
 
 export default function ApprovalCenter() {
   const [activeTab, setActiveTab] = useState<TabType>('pending');
+  const computeFilteredRecalls = useMonitorStore((s) => s.computeFilteredRecalls);
+  const recalls = useMemo(() => computeFilteredRecalls(), [computeFilteredRecalls]);
 
   const filteredRecalls = useMemo(() => {
     switch (activeTab) {
@@ -283,7 +298,7 @@ export default function ApprovalCenter() {
       default:
         return recalls;
     }
-  }, [activeTab]);
+  }, [activeTab, recalls]);
 
   const tabs: { key: TabType; label: string; count: number }[] = [
     { key: 'pending', label: '待我审批', count: recalls.filter((r) => r.status === 'pending_approval').length },

@@ -12,6 +12,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useMonitorStore } from '@/store/useMonitorStore';
 
 const roles = [
   { value: 'national', label: '国家药监局' },
@@ -23,9 +24,11 @@ const roles = [
 
 export default function Login() {
   const navigate = useNavigate();
+  const login = useMonitorStore((state) => state.login);
+  const autoGenerateTraceWorkOrders = useMonitorStore((state) => state.autoGenerateTraceWorkOrders);
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('123456');
-  const [role, setRole] = useState('national');
+  const [role, setRole] = useState<'national' | 'provincial' | 'municipal' | 'hospital' | 'enterprise'>('national');
   const [captcha, setCaptcha] = useState('');
   const [captchaCode, setCaptchaCode] = useState('A7K2');
   const [rememberMe, setRememberMe] = useState(false);
@@ -42,9 +45,21 @@ export default function Login() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!username.trim()) {
+      alert('请输入用户名');
+      return;
+    }
+    if (!password.trim()) {
+      alert('请输入密码');
+      return;
+    }
+
     setLoading(true);
 
     setTimeout(() => {
+      login(role, username);
+      autoGenerateTraceWorkOrders();
       setLoading(false);
       navigate('/dashboard');
     }, 1000);
@@ -139,7 +154,7 @@ export default function Login() {
                   <Shield className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                   <select
                     value={role}
-                    onChange={(e) => setRole(e.target.value)}
+                    onChange={(e) => setRole(e.target.value as 'national' | 'provincial' | 'municipal' | 'hospital' | 'enterprise')}
                     className={cn(
                       'w-full pl-10 pr-3 py-2.5 border border-gray-300 rounded-lg',
                       'focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent',

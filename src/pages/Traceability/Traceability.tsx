@@ -19,10 +19,12 @@ import {
   BarChart3,
   Activity,
   PieChart as PieChartIcon,
+  Send,
 } from 'lucide-react';
 import PieChart from '@/components/charts/PieChart';
-import { batchInspections, traceWorkOrders, reactionTypes } from '@/data/mockData';
-import type { BatchInspection, TraceWorkOrder, WorkOrderStatus } from '@/types';
+import { useMonitorStore } from '@/store/useMonitorStore';
+import { cn } from '@/lib/utils';
+import type { BatchInspection, TraceWorkOrder, WorkOrderStatus, Drug, AdverseReaction } from '@/types';
 
 const tabs = [
   { key: 'inspection', label: '检验报告', icon: FileText },
@@ -37,6 +39,23 @@ const statusConfig: Record<WorkOrderStatus, { label: string; className: string; 
   closed: { label: '已关闭', className: 'bg-gray-100 text-gray-600', icon: CheckCircle },
 };
 
+function generateBatchNumber(): string {
+  const year = 2026;
+  const month = String(Math.floor(Math.random() * 12) + 1).padStart(2, '0');
+  const day = String(Math.floor(Math.random() * 28) + 1).padStart(2, '0');
+  return `${year}${month}${day}`;
+}
+
+function formatDate(date: Date): string {
+  return date.toISOString().split('T')[0];
+}
+
+function addDays(dateStr: string, days: number): string {
+  const d = new Date(dateStr);
+  d.setDate(d.getDate() + days);
+  return formatDate(d);
+}
+
 export default function Traceability() {
   const [activeTab, setActiveTab] = useState<string>('inspection');
   const [searchBatch, setSearchBatch] = useState('');
@@ -44,7 +63,51 @@ export default function Traceability() {
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const [replyOrderId, setReplyOrderId] = useState<string | null>(null);
+  const [replyContent, setReplyContent] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const batchInspections = useMonitorStore((s) => s.batchInspections);
+  const computeFilteredWorkOrders = useMonitorStore((s) => s.computeFilteredWorkOrders);
+  const computeFilteredReactions = useMonitorStore((s) => s.computeFilteredReactions);
+  const drugs = useMonitorStore((s) => s.drugs);
+  const workOrders = useMemo(() => computeFilteredWorkOrders(), [computeFilteredWorkOrders]);
+  const adverseReactions = useMemo(() => computeFilteredReactions(), [computeFilteredReactions]);
+  const user = useMonitorStore((s) => s.user);
+  const dataScope = useMonitorStore((s) => s.dataScope);
+  const uploadBatchInspection = useMonitorStore((s) => s.uploadBatchInspection);
+  const autoGenerateTraceWorkOrders = useMonitorStore((s) => s.autoGenerateTraceWorkOrders);
+  const replyWorkOrder = useMonitorStore((s) => s.replyWorkOrder);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const simulateParseAndUpload = (files: File[]) => {
+    const count = Math.floor(Math.random() * 3) + 1;
+    const now = new Date();
+    for (let i = 0; i < count; i++) {
+      const drug: Drug = drugs[Math.floor(Math.random() * drugs.length)];
+      const produceDate = formatDate(new Date(now.getTime() - Math.random() * 120 * 24 * 60 * 60 * 1000));
+      const expireDate = addDays(produceDate, 365 * 2 + Math.floor(Math.random() * 365));
+      const inspectionResult = Math.random() < 0.95 ? 'qualified' : 'unqualified';
+      uploadBatchInspection({
+        drugId: drug.id,
+        drugName: drug.genericName,
+        batchNumber: generateBatchNumber(),
+        produceDate,
+        expireDate,
+        inspectionResult,
+        reportFile: files[i % files.length]?.name || '检验报告.xlsx',
+        reportDate: formatDate(now),
+        manufacturer: drug.manufacturer,
+      });
+    }
+    autoGenerateTraceWorkOrders();
+    showToast(`成功导入${count}条检验报告，系统正在检测批次关联...`);
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -70,6 +133,7 @@ export default function Traceability() {
     );
     if (files.length > 0) {
       setUploadedFiles((prev) => [...prev, ...files]);
+      simulateParseAndUpload(files);
     }
   };
 
@@ -77,6 +141,7 @@ export default function Traceability() {
     const files = Array.from(e.target.files || []);
     if (files.length > 0) {
       setUploadedFiles((prev) => [...prev, ...files]);
+      simulateParseAndUpload(files);
     }
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -91,34 +156,74 @@ export default function Traceability() {
     setExpandedOrderId(expandedOrderId === id ? null : id);
   };
 
+  const openReplyModal = (id: string) => {
+    setReplyOrderId(id);
+    setReplyContent('');
+  };
+
+  const closeReplyModal = () => {
+    setReplyOrderId(null);
+    setReplyContent('');
+  };
+
+  const submitReply = () => {
+    if (replyOrderId && replyContent.trim()) {
+      replyWorkOrder(replyOrderId, replyContent.trim());
+      showToast('回复已提交');
+      closeReplyModal();
+    }
+  };
+
   const handleSearchBatch = () => {
+    const keyword = searchBatch.trim();
+    if (!keyword) return;
     const found = batchInspections.find(
-      (b) => b.batchNumber.includes(searchBatch) || b.drugName.includes(searchBatch)
+      (b) => b.batchNumber.includes(keyword) || b.drugName.includes(keyword)
     );
     setSelectedBatch(found || null);
   };
 
+  const relatedReactions = useMemo<AdverseReaction[]>(() => {
+    if (!selectedBatch) return [];
+    return adverseReactions.filter((r) => r.batchNumber === selectedBatch.batchNumber);
+  }, [selectedBatch, adverseReactions]);
+
   const pieData = useMemo(() => {
-    return reactionTypes.slice(0, 6).map((r) => ({
-      name: r.type,
-      value: r.count,
-    }));
-  }, []);
+    const map = new Map<string, number>();
+    relatedReactions.forEach((r) => {
+      map.set(r.reactionType, (map.get(r.reactionType) || 0) + 1);
+    });
+    const arr = Array.from(map.entries()).map(([name, value]) => ({ name, value }));
+    if (arr.length === 0) {
+      return [
+        { name: '皮肤及其附件损害', value: 8 },
+        { name: '消化系统损害', value: 6 },
+        { name: '全身性损害', value: 4 },
+        { name: '神经系统损害', value: 3 },
+        { name: '呼吸系统损害', value: 2 },
+        { name: '其他', value: 2 },
+      ];
+    }
+    return arr;
+  }, [relatedReactions]);
 
   const regionDistribution = useMemo(() => {
     if (!selectedBatch) return [];
-    const orders = traceWorkOrders.filter((o) => o.batchNumber === selectedBatch.batchNumber);
-    const regions = new Set<string>();
-    orders.forEach((o) => o.regions.forEach((r) => regions.add(r)));
-    return Array.from(regions);
-  }, [selectedBatch]);
+    const set = new Set<string>();
+    relatedReactions.forEach((r) => set.add(r.regionName));
+    const arr = Array.from(set);
+    if (arr.length === 0) {
+      const orders = workOrders.filter((o) => o.batchNumber === selectedBatch.batchNumber);
+      orders.forEach((o) => o.regions.forEach((r) => set.add(r)));
+    }
+    return Array.from(set);
+  }, [selectedBatch, relatedReactions, workOrders]);
 
-  const relatedReportCount = useMemo(() => {
-    if (!selectedBatch) return 0;
-    return traceWorkOrders
-      .filter((o) => o.batchNumber === selectedBatch.batchNumber)
-      .reduce((sum, o) => sum + o.relatedReportCount, 0);
-  }, [selectedBatch]);
+  const relatedReportCount = relatedReactions.length > 0
+    ? relatedReactions.length
+    : workOrders
+        .filter((o) => o.batchNumber === selectedBatch?.batchNumber)
+        .reduce((sum, o) => sum + o.relatedReportCount, 0);
 
   return (
     <div className="min-h-screen bg-gray-50 p-6">
@@ -164,9 +269,11 @@ export default function Traceability() {
 
             {activeTab === 'workorder' && (
               <WorkOrderTab
-                orders={traceWorkOrders}
+                orders={workOrders}
                 expandedId={expandedOrderId}
                 onToggle={toggleOrderExpand}
+                userLevel={dataScope?.level}
+                onReply={openReplyModal}
               />
             )}
 
@@ -179,11 +286,65 @@ export default function Traceability() {
                 pieData={pieData}
                 regionDistribution={regionDistribution}
                 relatedReportCount={relatedReportCount}
+                relatedReactions={relatedReactions}
               />
             )}
           </div>
         </div>
       </div>
+
+      {toast && (
+        <div className="fixed top-20 right-6 z-50 animate-fade-in">
+          <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-lg shadow-lg flex items-center gap-2">
+            <CheckCircle className="w-5 h-5 text-accent-green" />
+            <span className="text-sm font-medium">{toast}</span>
+          </div>
+        </div>
+      )}
+
+      {replyOrderId && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center animate-fade-in">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4">
+            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-neutral-dark">回复溯源工单</h3>
+              <button
+                onClick={closeReplyModal}
+                className="p-1 hover:bg-gray-100 rounded transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+            <div className="p-6">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                回复内容
+              </label>
+              <textarea
+                value={replyContent}
+                onChange={(e) => setReplyContent(e.target.value)}
+                placeholder="请输入企业回复说明..."
+                rows={5}
+                className="input-field w-full resize-none"
+              />
+            </div>
+            <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-3">
+              <button
+                onClick={closeReplyModal}
+                className="btn-secondary text-sm"
+              >
+                取消
+              </button>
+              <button
+                onClick={submitReply}
+                disabled={!replyContent.trim()}
+                className="btn-primary text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Send className="w-4 h-4" />
+                提交回复
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -256,7 +417,7 @@ function InspectionTab({
 
       {uploadedFiles.length > 0 && (
         <div className="space-y-2">
-          <h4 className="text-sm font-medium text-neutral-dark">待上传文件</h4>
+          <h4 className="text-sm font-medium text-neutral-dark">已导入文件</h4>
           <div className="space-y-2">
             {uploadedFiles.map((file, index) => (
               <div
@@ -284,12 +445,6 @@ function InspectionTab({
                 </button>
               </div>
             ))}
-          </div>
-          <div className="flex justify-end">
-            <button className="btn-primary flex items-center gap-2 text-sm">
-              <Plus className="w-4 h-4" />
-              确认上传
-            </button>
           </div>
         </div>
       )}
@@ -383,9 +538,11 @@ interface WorkOrderTabProps {
   orders: TraceWorkOrder[];
   expandedId: string | null;
   onToggle: (id: string) => void;
+  userLevel?: string;
+  onReply: (id: string) => void;
 }
 
-function WorkOrderTab({ orders, expandedId, onToggle }: WorkOrderTabProps) {
+function WorkOrderTab({ orders, expandedId, onToggle, userLevel, onReply }: WorkOrderTabProps) {
   return (
     <div className="space-y-4">
       {orders.map((order) => {
@@ -610,13 +767,25 @@ function WorkOrderTab({ orders, expandedId, onToggle }: WorkOrderTabProps) {
                         操作
                       </h4>
                       <div className="space-y-3">
-                        {order.status === 'pending' && (
+                        {userLevel === 'enterprise' && (order.status === 'pending' || order.status === 'processing') && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onReply(order.id);
+                            }}
+                            className="btn-primary w-full text-sm flex items-center justify-center gap-1.5"
+                          >
+                            <MessageSquare className="w-4 h-4" />
+                            回复工单
+                          </button>
+                        )}
+                        {userLevel !== 'enterprise' && order.status === 'pending' && (
                           <>
                             <button className="btn-primary w-full text-sm">开始处理</button>
                             <button className="btn-secondary w-full text-sm">查看详情</button>
                           </>
                         )}
-                        {order.status === 'processing' && (
+                        {userLevel !== 'enterprise' && order.status === 'processing' && (
                           <>
                             <button className="btn-primary w-full text-sm">发送企业</button>
                             <button className="btn-secondary w-full text-sm">添加记录</button>
@@ -671,6 +840,7 @@ interface AnalysisTabProps {
   pieData: { name: string; value: number }[];
   regionDistribution: string[];
   relatedReportCount: number;
+  relatedReactions: AdverseReaction[];
 }
 
 function AnalysisTab({
@@ -681,6 +851,7 @@ function AnalysisTab({
   pieData,
   regionDistribution,
   relatedReportCount,
+  relatedReactions,
 }: AnalysisTabProps) {
   return (
     <div className="space-y-6">
@@ -827,6 +998,89 @@ function AnalysisTab({
             </div>
             <div className="p-5">
               <PieChart data={pieData} height={350} showLegend={true} totalLabel="总报告数" />
+            </div>
+          </div>
+
+          <div className="content-card">
+            <div className="p-5 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-5 h-5 text-primary-600" />
+                <h3 className="text-lg font-semibold text-neutral-dark">
+                  该批次关联不良反应报告
+                </h3>
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-primary-100 text-primary-600">
+                  共 {relatedReactions.length} 条
+                </span>
+              </div>
+            </div>
+            <div className="p-5">
+              {relatedReactions.length > 0 ? (
+                <div className="space-y-3">
+                  {relatedReactions.map((r) => (
+                    <div
+                      key={r.id}
+                      className="p-4 bg-gray-50 rounded-lg border border-gray-100 hover:bg-gray-100 transition-colors"
+                    >
+                      <div className="flex items-start justify-between mb-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={cn(
+                              'px-2 py-0.5 rounded-full text-xs font-medium',
+                              r.severity === 'fatal'
+                                ? 'bg-red-100 text-accent-red'
+                                : r.severity === 'severe'
+                                ? 'bg-orange-100 text-accent-orange'
+                                : r.severity === 'moderate'
+                                ? 'bg-yellow-100 text-yellow-700'
+                                : 'bg-green-100 text-accent-green'
+                            )}
+                          >
+                            {r.severity === 'fatal'
+                              ? '致死'
+                              : r.severity === 'severe'
+                              ? '严重'
+                              : r.severity === 'moderate'
+                              ? '中度'
+                              : '轻微'}
+                          </span>
+                          <span className="text-sm font-medium text-neutral-dark">
+                            {r.reactionType}
+                          </span>
+                        </div>
+                        <span className="text-xs text-gray-400">{r.occurDate}</span>
+                      </div>
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs text-gray-500">
+                        <div>
+                          <span className="text-gray-400">患者：</span>
+                          <span className="text-neutral-dark">
+                            {r.patientGender === 'male' ? '男' : '女'}，{r.patientAge}岁
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-gray-400">报告医院：</span>
+                          <span className="text-neutral-dark">{r.hospitalName}</span>
+                        </div>
+                        <div>
+                          <span className="text-gray-400">地区：</span>
+                          <span className="text-neutral-dark">{r.regionName}</span>
+                        </div>
+                        <div>
+                          <span className="text-gray-400">报告日期：</span>
+                          <span className="text-neutral-dark">{r.reportDate}</span>
+                        </div>
+                      </div>
+                      <p className="mt-2 text-xs text-gray-600 line-clamp-2">
+                        {r.description}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-12 text-center">
+                  <AlertCircle className="w-12 h-12 mx-auto mb-3 text-gray-300" />
+                  <p className="text-gray-400 text-sm">未查询到该批次的不良反应报告</p>
+                </div>
+              )}
             </div>
           </div>
         </div>

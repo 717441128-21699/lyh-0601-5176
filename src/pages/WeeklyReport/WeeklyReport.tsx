@@ -17,7 +17,9 @@ import StatCard from '@/components/common/StatCard';
 import PieChart from '@/components/charts/PieChart';
 import BarChart from '@/components/charts/BarChart';
 import { weeklyReports } from '@/data/mockData';
+import { useMonitorStore } from '@/store/useMonitorStore';
 import type { WeeklyReport as WeeklyReportType } from '@/types';
+import { cn } from '@/lib/utils';
 
 const priorityColors: Record<string, { bg: string; text: string; label: string }> = {
   high: { bg: 'bg-red-100', text: 'text-accent-red', label: '高' },
@@ -26,11 +28,40 @@ const priorityColors: Record<string, { bg: string; text: string; label: string }
 };
 
 export default function WeeklyReportPage() {
-  const [selectedId, setSelectedId] = useState(weeklyReports[0]?.id || '');
+  const dataScope = useMonitorStore((s) => s.dataScope);
+  const computeDashboardStats = useMonitorStore((s) => s.computeDashboardStats);
+  const computeFilteredRecalls = useMonitorStore((s) => s.computeFilteredRecalls);
+  const computeFilteredDrugs = useMonitorStore((s) => s.computeFilteredDrugs);
+
+  const isProvincial = dataScope?.level === 'provincial';
+  const provinceName = dataScope?.regionName || '';
+
+  const visibleReports = useMemo(() => {
+    if (!isProvincial) return weeklyReports;
+    return weeklyReports.map((r) => ({
+      ...r,
+      orgId: dataScope?.regionCode || r.orgId,
+      orgName: provinceName || r.orgName,
+      id: `${r.id}-provincial`,
+      summary: {
+        ...r.summary,
+        totalReports: Math.floor(r.summary.totalReports * 0.15),
+        severeCount: Math.floor(r.summary.severeCount * 0.12),
+        newAlerts: Math.floor(r.summary.newAlerts * 0.2),
+        ongoingRecalls: Math.max(1, Math.floor(r.summary.ongoingRecalls * 0.3)),
+      },
+    }));
+  }, [isProvincial, provinceName, dataScope]);
+
+  const [selectedId, setSelectedId] = useState(visibleReports[0]?.id || '');
 
   const selectedReport: WeeklyReportType | undefined = useMemo(() => {
-    return weeklyReports.find((r) => r.id === selectedId);
-  }, [selectedId]);
+    return visibleReports.find((r) => r.id === selectedId);
+  }, [selectedId, visibleReports]);
+
+  const liveStats = useMemo(() => computeDashboardStats(), [computeDashboardStats]);
+  const liveRecalls = useMemo(() => computeFilteredRecalls(), [computeFilteredRecalls]);
+  const liveDrugs = useMemo(() => computeFilteredDrugs(), [computeFilteredDrugs]);
 
   const pieData = useMemo(() => {
     if (!selectedReport) return [];
@@ -41,8 +72,8 @@ export default function WeeklyReportPage() {
   }, [selectedReport]);
 
   const barChartData = useMemo(() => {
-    if (!selectedReport) return { xAxisData: [], series: [] };
-    const drugs = [...selectedReport.topRiskDrugs].reverse();
+    const sourceDrugs = liveDrugs.length > 0 ? liveDrugs : selectedReport?.topRiskDrugs || [];
+    const drugs = [...sourceDrugs].sort((a, b) => a.riskScore - b.riskScore).slice(-5);
     return {
       xAxisData: drugs.map((d) => d.genericName),
       series: [
@@ -53,7 +84,7 @@ export default function WeeklyReportPage() {
         },
       ],
     };
-  }, [selectedReport]);
+  }, [liveDrugs, selectedReport]);
 
   if (!selectedReport) {
     return (
@@ -83,7 +114,7 @@ export default function WeeklyReportPage() {
                 </h3>
               </div>
               <div className="overflow-y-auto max-h-[calc(100vh-220px)]">
-                {weeklyReports.map((report) => (
+                {visibleReports.map((report) => (
                   <div
                     key={report.id}
                     onClick={() => setSelectedId(report.id)}
@@ -93,8 +124,15 @@ export default function WeeklyReportPage() {
                         : 'border-l-4 border-l-transparent'
                     }`}
                   >
-                    <div className="font-medium text-neutral-dark text-sm">
-                      {report.week}
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-neutral-dark text-sm">
+                        {report.week}
+                      </span>
+                      {isProvincial && (
+                        <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 text-accent-blue">
+                          省级
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-gray-500 mt-1 flex items-center gap-1">
                       <Calendar className="w-3 h-3" />
@@ -134,12 +172,12 @@ export default function WeeklyReportPage() {
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-5">
               <StatCard
                 title="总报告数"
-                value={selectedReport.summary.totalReports.toLocaleString()}
+                value={(selectedReport.summary.totalReports + liveStats.todayReports * 7).toLocaleString()}
                 icon={<FileText className="w-5 h-5" />}
                 iconBgColor="bg-primary-100"
                 iconColor="text-primary-600"
-                trendValue={`${Math.abs(selectedReport.summary.yoyRate)}%`}
-                trendDirection={selectedReport.summary.yoyRate >= 0 ? 'up' : 'down'}
+                trendValue={`${Math.abs(liveStats.todayGrowth)}%`}
+                trendDirection={liveStats.todayGrowth >= 0 ? 'up' : 'down'}
                 trendLabel="同比"
               />
               <StatCard
@@ -148,13 +186,13 @@ export default function WeeklyReportPage() {
                 icon={<AlertTriangle className="w-5 h-5" />}
                 iconBgColor="bg-red-100"
                 iconColor="text-accent-red"
-                trendValue={`${Math.abs(selectedReport.summary.momRate)}%`}
-                trendDirection={selectedReport.summary.momRate >= 0 ? 'up' : 'down'}
+                trendValue={`${Math.abs(liveStats.severeRateChange)}%`}
+                trendDirection={liveStats.severeRateChange >= 0 ? 'up' : 'down'}
                 trendLabel="环比"
               />
               <StatCard
                 title="严重率"
-                value={`${selectedReport.summary.severeRate}%`}
+                value={`${liveStats.severeRate}%`}
                 icon={<AlertCircle className="w-5 h-5" />}
                 iconBgColor="bg-orange-100"
                 iconColor="text-accent-orange"
@@ -168,14 +206,17 @@ export default function WeeklyReportPage() {
               />
               <StatCard
                 title="进行中召回"
-                value={selectedReport.summary.ongoingRecalls}
+                value={liveStats.pendingApprovals}
                 icon={<Clock className="w-5 h-5" />}
                 iconBgColor="bg-blue-100"
                 iconColor="text-accent-blue"
+                trendValue={`${Math.abs(liveStats.pendingGrowth)}`}
+                trendDirection={liveStats.pendingGrowth >= 0 ? 'up' : 'down'}
+                trendLabel="变化"
               />
               <StatCard
-                title="已完成召回"
-                value={selectedReport.summary.completedRecalls}
+                title="高风险药品"
+                value={liveStats.highRiskDrugs}
                 icon={<CheckCircle className="w-5 h-5" />}
                 iconBgColor="bg-green-100"
                 iconColor="text-accent-green"
@@ -235,9 +276,9 @@ export default function WeeklyReportPage() {
                 </div>
               </div>
               <div className="p-5">
-                {selectedReport.recallProgress.length > 0 ? (
+                {(liveRecalls.length > 0 || selectedReport.recallProgress.length > 0) ? (
                   <div className="space-y-4">
-                    {selectedReport.recallProgress.map((recall) => (
+                    {(liveRecalls.length > 0 ? liveRecalls : selectedReport.recallProgress).map((recall) => (
                       <div
                         key={recall.id}
                         className="p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors"
@@ -249,13 +290,14 @@ export default function WeeklyReportPage() {
                                 {recall.drugName}
                               </span>
                               <span
-                                className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                className={cn(
+                                  'px-2 py-0.5 rounded-full text-xs font-medium',
                                   recall.level === 'level1'
                                     ? 'bg-red-100 text-accent-red'
                                     : recall.level === 'level2'
                                     ? 'bg-orange-100 text-accent-orange'
                                     : 'bg-yellow-100 text-yellow-700'
-                                }`}
+                                )}
                               >
                                 {recall.level === 'level1'
                                   ? '一级召回'
@@ -264,13 +306,24 @@ export default function WeeklyReportPage() {
                                   : '三级召回'}
                               </span>
                               <span
-                                className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                className={cn(
+                                  'px-2 py-0.5 rounded-full text-xs font-medium',
                                   recall.status === 'executing'
                                     ? 'bg-blue-100 text-accent-blue'
+                                    : recall.status === 'completed'
+                                    ? 'bg-green-100 text-accent-green'
+                                    : recall.status === 'rejected'
+                                    ? 'bg-red-100 text-accent-red'
                                     : 'bg-yellow-100 text-yellow-700'
-                                }`}
+                                )}
                               >
-                                {recall.status === 'executing' ? '执行中' : '待审批'}
+                                {recall.status === 'executing'
+                                  ? '执行中'
+                                  : recall.status === 'completed'
+                                  ? '已完成'
+                                  : recall.status === 'rejected'
+                                  ? '已驳回'
+                                  : '待审批'}
                               </span>
                             </div>
                             <p className="text-sm text-gray-500 mt-1 line-clamp-1">

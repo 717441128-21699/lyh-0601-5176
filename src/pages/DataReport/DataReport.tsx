@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useMemo } from 'react';
 import {
   FileText,
   Upload,
@@ -18,7 +18,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
+  Info,
+  MapPin,
 } from 'lucide-react';
+import { useMonitorStore } from '@/store/useMonitorStore';
 
 const reactionTypeOptions = [
   '皮肤及其附件损害',
@@ -36,6 +39,32 @@ const severityOptions = [
   { value: 'moderate', label: '中度' },
   { value: 'severe', label: '重度' },
   { value: 'fatal', label: '致死' },
+];
+
+const provinceOptions = [
+  { code: '110000', name: '北京市' },
+  { code: '310000', name: '上海市' },
+  { code: '440000', name: '广东省' },
+  { code: '320000', name: '江苏省' },
+  { code: '330000', name: '浙江省' },
+  { code: '370000', name: '山东省' },
+  { code: '410000', name: '河南省' },
+  { code: '510000', name: '四川省' },
+  { code: '420000', name: '湖北省' },
+  { code: '430000', name: '湖南省' },
+];
+
+const hospitalOptions = [
+  { id: 'h-001', name: '北京协和医院' },
+  { id: 'h-002', name: '北京大学第一医院' },
+  { id: 'h-003', name: '上海瑞金医院' },
+  { id: 'h-004', name: '复旦大学附属中山医院' },
+  { id: 'h-005', name: '广东省人民医院' },
+  { id: 'h-006', name: '广州市第一人民医院' },
+  { id: 'h-007', name: '江苏省人民医院' },
+  { id: 'h-008', name: '南京市鼓楼医院' },
+  { id: 'h-009', name: '浙江大学医学院附属第一医院' },
+  { id: 'h-010', name: '山东大学齐鲁医院' },
 ];
 
 interface UploadedFile {
@@ -110,11 +139,95 @@ const mockImportRecords: ImportRecord[] = [
   },
 ];
 
+interface FormData {
+  patientAge: string;
+  patientGender: '' | 'male' | 'female';
+  drugName: string;
+  batchNumber: string;
+  usage: string;
+  dosage: string;
+  reactionType: string;
+  severity: '' | 'mild' | 'moderate' | 'severe' | 'fatal';
+  occurDate: string;
+  description: string;
+  hospitalName: string;
+  hospitalDepartment: string;
+  regionCode: string;
+  regionName: string;
+}
+
+interface FormErrors {
+  patientAge?: string;
+  patientGender?: string;
+  drugName?: string;
+  reactionType?: string;
+  severity?: string;
+  occurDate?: string;
+  description?: string;
+  hospitalName?: string;
+  regionCode?: string;
+}
+
+const initialFormData: FormData = {
+  patientAge: '',
+  patientGender: '',
+  drugName: '',
+  batchNumber: '',
+  usage: '',
+  dosage: '',
+  reactionType: '',
+  severity: '',
+  occurDate: '',
+  description: '',
+  hospitalName: '',
+  hospitalDepartment: '',
+  regionCode: '',
+  regionName: '',
+};
+
 export default function DataReport() {
   const [activeTab, setActiveTab] = useState<'form' | 'batch'>('form');
+  const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+
+  const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
+    setToast({ type, message });
+    setTimeout(() => setToast(null), 4000);
+  }, []);
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6">
+    <div className="min-h-screen bg-gray-50 p-6 relative">
+      {toast && (
+        <div className="fixed top-6 right-6 z-50 animate-slide-in">
+          <div
+            className={`flex items-center gap-3 px-5 py-3 rounded-lg shadow-lg ${
+              toast.type === 'success'
+                ? 'bg-green-50 border border-green-200'
+                : toast.type === 'error'
+                ? 'bg-red-50 border border-red-200'
+                : 'bg-blue-50 border border-blue-200'
+            }`}
+          >
+            {toast.type === 'success' && <CheckCircle className="w-5 h-5 text-accent-green" />}
+            {toast.type === 'error' && <AlertCircle className="w-5 h-5 text-accent-red" />}
+            {toast.type === 'info' && <Info className="w-5 h-5 text-accent-blue" />}
+            <span
+              className={`text-sm font-medium ${
+                toast.type === 'success'
+                  ? 'text-accent-green'
+                  : toast.type === 'error'
+                  ? 'text-accent-red'
+                  : 'text-accent-blue'
+              }`}
+            >
+              {toast.message}
+            </span>
+            <button onClick={() => setToast(null)} className="ml-2">
+              <X className="w-4 h-4 text-gray-400 hover:text-gray-600" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="max-w-7xl mx-auto">
         <div className="mb-6">
           <div className="flex items-center gap-2 mb-1">
@@ -143,7 +256,7 @@ export default function DataReport() {
           </div>
 
           <div className="p-6">
-            {activeTab === 'form' ? <ReportForm /> : <BatchImport />}
+            {activeTab === 'form' ? <ReportForm showToast={showToast} /> : <BatchImport showToast={showToast} />}
           </div>
         </div>
       </div>
@@ -151,26 +264,60 @@ export default function DataReport() {
   );
 }
 
-function ReportForm() {
-  const [formData, setFormData] = useState({
-    patientAge: '',
-    patientGender: 'male',
-    drugName: '',
-    batchNumber: '',
-    usage: '',
-    dosage: '',
-    reactionType: '',
-    severity: 'mild',
-    occurDate: '',
-    description: '',
-    hospitalName: '',
-    hospitalDepartment: '',
+interface ReportFormProps {
+  showToast: (type: 'success' | 'error' | 'info', message: string) => void;
+}
+
+function ReportForm({ showToast }: ReportFormProps) {
+  const store = useMonitorStore();
+  const dataScope = useMonitorStore((s) => s.dataScope);
+  const drugs = useMonitorStore((s) => s.drugs);
+  const addAdverseReaction = useMonitorStore((s) => s.addAdverseReaction);
+
+  const [formData, setFormData] = useState<FormData>(() => {
+    const data: FormData = { ...initialFormData };
+    if (dataScope?.level === 'provincial') {
+      data.regionCode = dataScope.regionCode;
+      data.regionName = dataScope.regionName;
+    } else if (dataScope?.level === 'municipal') {
+      data.regionCode = dataScope.regionCode;
+      data.regionName = dataScope.regionName;
+    } else if (dataScope?.level === 'hospital') {
+      data.regionCode = dataScope.regionCode;
+      data.regionName = dataScope.regionName;
+      data.hospitalName = dataScope.hospitalName || '';
+    }
+    return data;
   });
+  const [errors, setErrors] = useState<FormErrors>({});
   const [files, setFiles] = useState<UploadedFile[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleInputChange = (field: string, value: string) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
+  const regionLocked = useMemo(() => {
+    return dataScope && (dataScope.level === 'provincial' || dataScope.level === 'municipal' || dataScope.level === 'hospital');
+  }, [dataScope]);
+
+  const hospitalLocked = useMemo(() => {
+    return dataScope && dataScope.level === 'hospital';
+  }, [dataScope]);
+
+  const handleInputChange = (field: keyof FormData, value: string) => {
+    setFormData((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'regionCode') {
+        const province = provinceOptions.find((p) => p.code === value);
+        next.regionName = province?.name || '';
+      }
+      return next;
+    });
+    if (errors[field as keyof FormErrors]) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[field as keyof FormErrors];
+        return next;
+      });
+    }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -201,27 +348,147 @@ function ReportForm() {
     setFiles((prev) => prev.filter((f) => f.id !== id));
   };
 
-  const handleSubmit = () => {
-    alert('提交成功！');
+  const validateForm = (): FormErrors => {
+    const newErrors: FormErrors = {};
+    const today = new Date().toISOString().split('T')[0];
+
+    const age = Number(formData.patientAge);
+    if (!formData.patientAge || isNaN(age)) {
+      newErrors.patientAge = '请输入患者年龄';
+    } else if (age < 1 || age > 120 || !Number.isInteger(age)) {
+      newErrors.patientAge = '年龄必须在1-120之间的整数';
+    }
+
+    if (!formData.patientGender) {
+      newErrors.patientGender = '请选择性别';
+    }
+
+    if (!formData.drugName.trim()) {
+      newErrors.drugName = '请输入药品名称';
+    }
+
+    if (!formData.reactionType) {
+      newErrors.reactionType = '请选择不良反应类型';
+    }
+
+    if (!formData.severity) {
+      newErrors.severity = '请选择严重程度';
+    }
+
+    if (!formData.occurDate) {
+      newErrors.occurDate = '请选择发生日期';
+    } else if (formData.occurDate > today) {
+      newErrors.occurDate = '发生日期不能晚于今天';
+    }
+
+    if (formData.description.trim().length < 10) {
+      newErrors.description = '报告描述至少需要10个字符';
+    }
+
+    if (!formData.hospitalName.trim()) {
+      newErrors.hospitalName = '请输入医院名称';
+    }
+
+    if (!formData.regionCode) {
+      newErrors.regionCode = '请选择所属地区';
+    }
+
+    return newErrors;
+  };
+
+  const getHospitalId = (hospitalName: string): string => {
+    const hospital = hospitalOptions.find((h) => h.name === hospitalName);
+    if (hospital) return hospital.id;
+    if (dataScope?.level === 'hospital' && dataScope.hospitalId) {
+      return dataScope.hospitalId;
+    }
+    return 'h-' + hospitalName.replace(/[^\w]/g, '').slice(0, 6);
+  };
+
+  const handleSubmit = async () => {
+    const validationErrors = validateForm();
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      showToast('error', '请检查表单填写是否正确');
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      const matchedDrug = drugs.find(
+        (d) =>
+          d.genericName === formData.drugName.trim() ||
+          d.tradeName === formData.drugName.trim() ||
+          d.genericName.includes(formData.drugName.trim()) ||
+          formData.drugName.trim().includes(d.genericName)
+      );
+
+      const drugId = matchedDrug?.id || 'drug-' + Date.now().toString(36);
+      const hospitalId = getHospitalId(formData.hospitalName.trim());
+
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      addAdverseReaction({
+        drugId,
+        drugName: formData.drugName.trim(),
+        hospitalId,
+        hospitalName: formData.hospitalName.trim(),
+        patientAge: Number(formData.patientAge),
+        patientGender: formData.patientGender as 'male' | 'female',
+        reactionType: formData.reactionType,
+        severity: formData.severity as 'mild' | 'moderate' | 'severe' | 'fatal',
+        occurDate: formData.occurDate,
+        description: formData.description.trim(),
+        regionCode: formData.regionCode,
+        regionName: formData.regionName,
+        batchNumber: formData.batchNumber.trim() || undefined,
+      });
+
+      showToast('success', '报告提交成功！');
+
+      if (formData.severity === 'severe' || formData.severity === 'fatal') {
+        setTimeout(() => {
+          showToast('info', '报告已提交，系统将自动监测是否触发预警');
+        }, 1500);
+      }
+
+      handleReset();
+    } catch {
+      showToast('error', '提交失败，请稍后重试');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleReset = () => {
-    setFormData({
-      patientAge: '',
-      patientGender: 'male',
-      drugName: '',
-      batchNumber: '',
-      usage: '',
-      dosage: '',
-      reactionType: '',
-      severity: 'mild',
-      occurDate: '',
-      description: '',
-      hospitalName: '',
-      hospitalDepartment: '',
-    });
+    const data: FormData = { ...initialFormData };
+    if (dataScope?.level === 'provincial') {
+      data.regionCode = dataScope.regionCode;
+      data.regionName = dataScope.regionName;
+    } else if (dataScope?.level === 'municipal') {
+      data.regionCode = dataScope.regionCode;
+      data.regionName = dataScope.regionName;
+    } else if (dataScope?.level === 'hospital') {
+      data.regionCode = dataScope.regionCode;
+      data.regionName = dataScope.regionName;
+      data.hospitalName = dataScope.hospitalName || '';
+    }
+    setFormData(data);
+    setErrors({});
     setFiles([]);
   };
+
+  const InputError = ({ message }: { message?: string }) =>
+    message ? (
+      <div className="flex items-center gap-1 mt-1 text-xs text-accent-red">
+        <AlertCircle className="w-3 h-3 flex-shrink-0" />
+        <span>{message}</span>
+      </div>
+    ) : null;
+
+  const inputErrorClass = (hasError: boolean) =>
+    hasError ? 'border-accent-red focus:border-accent-red focus:ring-red-100' : '';
 
   return (
     <div className="space-y-6">
@@ -232,25 +499,34 @@ function ReportForm() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">年龄</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              年龄 <span className="text-accent-red">*</span>
+            </label>
             <input
               type="number"
               value={formData.patientAge}
               onChange={(e) => handleInputChange('patientAge', e.target.value)}
-              className="input-field"
-              placeholder="请输入年龄"
+              className={`input-field ${inputErrorClass(!!errors.patientAge)}`}
+              placeholder="请输入年龄（1-120）"
+              min={1}
+              max={120}
             />
+            <InputError message={errors.patientAge} />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">性别</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              性别 <span className="text-accent-red">*</span>
+            </label>
             <select
               value={formData.patientGender}
               onChange={(e) => handleInputChange('patientGender', e.target.value)}
-              className="input-field"
+              className={`input-field ${inputErrorClass(!!errors.patientGender)}`}
             >
+              <option value="">请选择性别</option>
               <option value="male">男</option>
               <option value="female">女</option>
             </select>
+            <InputError message={errors.patientGender} />
           </div>
         </div>
       </div>
@@ -262,14 +538,17 @@ function ReportForm() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">药品名称</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              药品名称 <span className="text-accent-red">*</span>
+            </label>
             <input
               type="text"
               value={formData.drugName}
               onChange={(e) => handleInputChange('drugName', e.target.value)}
-              className="input-field"
-              placeholder="请输入药品名称"
+              className={`input-field ${inputErrorClass(!!errors.drugName)}`}
+              placeholder="请输入药品通用名或商品名"
             />
+            <InputError message={errors.drugName} />
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">批号</label>
@@ -316,11 +595,13 @@ function ReportForm() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">不良反应类型</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              不良反应类型 <span className="text-accent-red">*</span>
+            </label>
             <select
               value={formData.reactionType}
               onChange={(e) => handleInputChange('reactionType', e.target.value)}
-              className="input-field"
+              className={`input-field ${inputErrorClass(!!errors.reactionType)}`}
             >
               <option value="">请选择类型</option>
               {reactionTypeOptions.map((type) => (
@@ -329,38 +610,53 @@ function ReportForm() {
                 </option>
               ))}
             </select>
+            <InputError message={errors.reactionType} />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">严重程度</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              严重程度 <span className="text-accent-red">*</span>
+            </label>
             <select
               value={formData.severity}
               onChange={(e) => handleInputChange('severity', e.target.value)}
-              className="input-field"
+              className={`input-field ${inputErrorClass(!!errors.severity)}`}
             >
+              <option value="">请选择严重程度</option>
               {severityOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
               ))}
             </select>
+            <InputError message={errors.severity} />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">发生时间</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              发生日期 <span className="text-accent-red">*</span>
+            </label>
             <input
               type="date"
               value={formData.occurDate}
               onChange={(e) => handleInputChange('occurDate', e.target.value)}
-              className="input-field"
+              className={`input-field ${inputErrorClass(!!errors.occurDate)}`}
+              max={new Date().toISOString().split('T')[0]}
             />
+            <InputError message={errors.occurDate} />
           </div>
           <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">描述</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              报告描述 <span className="text-accent-red">*</span>
+              <span className="ml-2 text-xs text-gray-400 font-normal">
+                至少10个字符，当前 {formData.description.length} 字
+              </span>
+            </label>
             <textarea
               value={formData.description}
               onChange={(e) => handleInputChange('description', e.target.value)}
-              className="input-field h-24 resize-none"
-              placeholder="请详细描述不良反应情况..."
+              className={`input-field h-24 resize-none ${inputErrorClass(!!errors.description)}`}
+              placeholder="请详细描述不良反应情况、症状表现、处理措施等..."
             />
+            <InputError message={errors.description} />
           </div>
         </div>
       </div>
@@ -372,14 +668,28 @@ function ReportForm() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">医院名称</label>
-            <input
-              type="text"
-              value={formData.hospitalName}
-              onChange={(e) => handleInputChange('hospitalName', e.target.value)}
-              className="input-field"
-              placeholder="请输入医院名称"
-            />
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              医院名称 <span className="text-accent-red">*</span>
+            </label>
+            {hospitalLocked ? (
+              <div className="input-field bg-gray-50 text-gray-600 cursor-not-allowed">
+                {formData.hospitalName}
+              </div>
+            ) : (
+              <select
+                value={formData.hospitalName}
+                onChange={(e) => handleInputChange('hospitalName', e.target.value)}
+                className={`input-field ${inputErrorClass(!!errors.hospitalName)}`}
+              >
+                <option value="">请选择医院</option>
+                {hospitalOptions.map((h) => (
+                  <option key={h.id} value={h.name}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <InputError message={errors.hospitalName} />
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">科室</label>
@@ -390,6 +700,31 @@ function ReportForm() {
               className="input-field"
               placeholder="请输入科室名称"
             />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              所属地区 <span className="text-accent-red">*</span>
+            </label>
+            {regionLocked ? (
+              <div className="input-field bg-gray-50 text-gray-600 cursor-not-allowed flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-gray-400" />
+                {formData.regionName}
+              </div>
+            ) : (
+              <select
+                value={formData.regionCode}
+                onChange={(e) => handleInputChange('regionCode', e.target.value)}
+                className={`input-field ${inputErrorClass(!!errors.regionCode)}`}
+              >
+                <option value="">请选择所属地区</option>
+                {provinceOptions.map((p) => (
+                  <option key={p.code} value={p.code}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <InputError message={errors.regionCode} />
           </div>
         </div>
       </div>
@@ -454,18 +789,43 @@ function ReportForm() {
       </div>
 
       <div className="border-t border-gray-100 pt-6 flex justify-end gap-3">
-        <button onClick={handleReset} className="btn-secondary">
+        <button
+          onClick={handleReset}
+          className="btn-secondary"
+          disabled={isSubmitting}
+        >
           重置
         </button>
-        <button onClick={handleSubmit} className="btn-primary">
-          提交
+        <button
+          onClick={handleSubmit}
+          disabled={isSubmitting}
+          className="btn-primary flex items-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed transition-all"
+        >
+          {isSubmitting ? (
+            <>
+              <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+              </svg>
+              提交中...
+            </>
+          ) : (
+            <>
+              <CheckCircle className="w-4 h-4" />
+              提交
+            </>
+          )}
         </button>
       </div>
     </div>
   );
 }
 
-function BatchImport() {
+interface BatchImportProps {
+  showToast: (type: 'success' | 'error' | 'info', message: string) => void;
+}
+
+function BatchImport({ showToast }: BatchImportProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [isImporting, setIsImporting] = useState(false);
@@ -505,6 +865,10 @@ function BatchImport() {
     }
   }, []);
 
+  const handleDownloadTemplate = () => {
+    showToast('info', '模板下载已开始');
+  };
+
   const startImport = () => {
     setIsImporting(true);
     setImportProgress(0);
@@ -514,6 +878,7 @@ function BatchImport() {
         if (prev >= 100) {
           clearInterval(interval);
           setIsImporting(false);
+          showToast('success', '导入完成！成功148条，失败2条');
           return 100;
         }
         return prev + 5;
@@ -586,7 +951,10 @@ function BatchImport() {
       </div>
 
       <div className="flex justify-between items-center">
-        <button className="btn-primary flex items-center gap-2">
+        <button
+          onClick={handleDownloadTemplate}
+          className="btn-primary flex items-center gap-2 active:scale-95 transition-transform"
+        >
           <Download className="w-4 h-4" />
           下载Excel模板
         </button>
@@ -620,7 +988,7 @@ function BatchImport() {
         <button
           onClick={startImport}
           disabled={isImporting}
-          className="btn-secondary inline-flex items-center gap-2"
+          className="btn-secondary inline-flex items-center gap-2 active:scale-95 transition-transform disabled:opacity-70"
         >
           <Plus className="w-4 h-4" />
           选择文件
